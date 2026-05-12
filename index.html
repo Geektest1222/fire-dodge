@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Fire Dodge</title>
+  <style>
+    * {
+      margin: 0; padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    body {
+      overflow: hidden;
+      background: #0b1020;
+      font-family: 'Segoe UI', Arial, sans-serif;
+    }
+    canvas { display: block; }
+
+    /* GIF background sits behind canvas */
+    #bgGif {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      display: none;
+    }
+
+    #gameCanvas {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Fireball GIF elements — no spin, pure CSS position */
+    .fireball-gif {
+      position: absolute;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .hud {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      padding: 16px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hud-left { display: flex; flex-direction: column; gap: 4px; }
+    .hud-title {
+      font-size: 26px; font-weight: 900;
+      color: #ff50dc;
+      letter-spacing: 2px;
+      text-shadow: 0 0 12px #ff50dc88;
+      text-transform: uppercase;
+    }
+    .hud-score { font-size: 13px; color: #aaa; text-transform: uppercase; letter-spacing: 1px; }
+    .hud-score span { color: #fff; font-size: 28px; font-weight: 700; display: block; line-height: 1; }
+    .hud-right { text-align: right; }
+    .hud-danger-label { font-size: 11px; color: #ff8800; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
+    .hud-danger-val   { font-size: 22px; font-weight: 900; color: #ffdd00; }
+    .hud-bar-wrap { width: 100px; height: 7px; background: #222; border-radius: 4px; margin-top: 4px; overflow: hidden; }
+    .hud-bar { height: 100%; width: 10%; background: linear-gradient(90deg,#ff8800,#ff2200); border-radius: 4px; transition: width 0.4s; }
+    .hud-lives { display: flex; gap: 6px; margin-top: 6px; justify-content: flex-end; }
+    .heart { font-size: 18px; }
+    .heart.dead { filter: grayscale(1); opacity: 0.3; }
+
+    .hint {
+      position: absolute; bottom: 18px; width: 100%;
+      text-align: center; color: rgba(255,255,255,0.35);
+      font-size: 13px; letter-spacing: 1px;
+      pointer-events: none; z-index: 10;
+    }
+
+    .overlay {
+      position: absolute; inset: 0;
+      display: none;
+      align-items: center; justify-content: center; flex-direction: column;
+      background: rgba(5,1,20,0.82);
+      z-index: 20;
+    }
+    .overlay.show { display: flex; }
+    .overlay-title {
+      font-size: 52px; font-weight: 900; color: #ff50dc;
+      text-shadow: 0 0 20px #ff50dcaa;
+      letter-spacing: 3px; margin-bottom: 8px;
+    }
+    .overlay-sub   { font-size: 18px; color: #fff; margin-bottom: 6px; }
+    .overlay-score { font-size: 15px; color: #aaa; margin-bottom: 28px; }
+    .btn-play {
+      padding: 14px 40px; border: none; border-radius: 10px;
+      background: #ff50dc; color: #fff;
+      font-size: 18px; font-weight: 700; cursor: pointer;
+      letter-spacing: 1px; box-shadow: 0 0 24px #ff50dc66;
+      transition: transform 0.1s;
+    }
+    .btn-play:active { transform: scale(0.96); }
+  </style>
+</head>
+<body>
+
+<!-- GIF background layer — shown automatically when USE_GIF_BACKGROUND = true -->
+<img id="bgGif" src="" alt="" />
+
+<div class="hud">
+  <div class="hud-left">
+    <div class="hud-title">Fire Dodge</div>
+    <div class="hud-score">Score <span id="score">0</span></div>
+  </div>
+  <div class="hud-right">
+    <div class="hud-danger-label">Danger Lv.</div>
+    <div class="hud-danger-val" id="level">1</div>
+    <div class="hud-bar-wrap"><div class="hud-bar" id="dangerBar"></div></div>
+    <div class="hud-lives" id="lives">
+      <span class="heart">&#9829;</span>
+      <span class="heart">&#9829;</span>
+      <span class="heart">&#9829;</span>
+    </div>
+  </div>
+</div>
+
+<div class="hint">Drag left &amp; right to slide</div>
+
+<div class="overlay" id="startScreen">
+  <div class="overlay-title">FIRE DODGE</div>
+  <div class="overlay-sub">Dodge the falling fireballs!</div>
+  <div class="overlay-score">How long can you survive?</div>
+  <button class="btn-play" onclick="startGame()">PLAY</button>
+</div>
+
+<div class="overlay" id="gameOverScreen">
+  <div class="overlay-title">BURNED!</div>
+  <div class="overlay-sub"  id="finalScore"></div>
+  <div class="overlay-score" id="finalLevel"></div>
+  <button class="btn-play" onclick="restartGame()">PLAY AGAIN</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   CONFIGURATION  —  edit these values to swap your assets
+   ═══════════════════════════════════════════════════════════
+
+   BACKGROUND
+     USE_GIF_BACKGROUND = false  →  uses  assets/background.png  (static)
+     USE_GIF_BACKGROUND = true   →  uses  assets/background.gif  (animated)
+
+   FIREBALL
+     USE_GIF_FIREBALL = false    →  uses  assets/fireball.png    (static, no spin)
+     USE_GIF_FIREBALL = true     →  uses  assets/fireball.gif    (animated, no spin)
+
+   CHARACTER  (sprite sheet)
+     frameCount  — total frames in character.png (set 1 for a single image)
+     frameWidth  — width of one frame in pixels
+     frameHeight — height of one frame in pixels
+     fps         — animation speed
+   ═══════════════════════════════════════════════════════════ */
+
+const USE_GIF_BACKGROUND = false;   // ← flip to true for animated background
+const USE_GIF_FIREBALL   = false;   // ← flip to true for animated fireball
+
+const ASSETS = {
+  background : USE_GIF_BACKGROUND ? "assets/background.gif" : "assets/background.png",
+  character  : "assets/character.png",
+  fireball   : USE_GIF_FIREBALL   ? "assets/fireball.gif"   : "assets/fireball.png",
+};
+
+const SPRITE = {
+  frameCount  : 6,   // ← set to 1 if character.png is a single image
+  frameWidth  : 256,
+  frameHeight : 436,
+  fps         : 8,
+};
+
+/* ═══════════════════════════════════════════════════════════
+   ENGINE — no need to edit below this line
+   ═══════════════════════════════════════════════════════════ */
+
+const canvas  = document.getElementById("gameCanvas");
+const ctx     = canvas.getContext("2d");
+const bgGifEl = document.getElementById("bgGif");
+
+canvas.width  = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// image cache
+const images = {};
+let assetsLoaded = 0;
+const totalAssets = Object.keys(ASSETS).length;
+
+function loadAssets(callback) {
+  Object.entries(ASSETS).forEach(([key, src]) => {
+    const img   = new Image();
+    img.onload  = () => { assetsLoaded++; if (assetsLoaded === totalAssets) callback(); };
+    img.onerror = () => { assetsLoaded++; if (assetsLoaded === totalAssets) callback(); };
+    img.src = src;
+    images[key] = img;
+  });
+  if (USE_GIF_BACKGROUND) {
+    bgGifEl.src           = ASSETS.background;
+    bgGifEl.style.display = "block";
+  }
+}
+
+// state
+let gameRunning     = false;
+let score           = 0;
+let lives           = 3;
+let speedMultiplier = 1;
+let spawnTimer      = 0;
+let isDragging      = false;
+let shakeFrames     = 0;
+let animFrame       = 0;
+
+const player = {
+  width: 70, height: 110,
+  x: 0, y: 0, targetX: 0, tilt: 0,
+  invincible: 0,
+};
+
+let fireballs = [];
+
+// ── player ──
+function initPlayer() {
+  player.x          = canvas.width / 2 - player.width / 2;
+  player.y          = canvas.height - 170;
+  player.targetX    = player.x;
+  player.tilt       = 0;
+  player.invincible = 0;
+}
+
+function movePlayer(clientX) {
+  player.targetX = Math.max(0, Math.min(canvas.width - player.width, clientX - player.width / 2));
+}
+
+// ── fireball creation ──
+function createFireball() {
+  const size   = Math.random() * 35 + 30;
+  const startX = Math.random() * (canvas.width - size);
+  const speed  = Math.random() * 3 + 5 + speedMultiplier;
+
+  if (USE_GIF_FIREBALL) {
+    // DOM element — browser renders the GIF animation natively, zero rotation applied
+    const el         = document.createElement("img");
+    el.src           = ASSETS.fireball;
+    el.className     = "fireball-gif";
+    el.style.width   = size + "px";
+    el.style.height  = size + "px";
+    el.style.left    = startX + "px";
+    el.style.top     = -size  + "px";
+    document.body.appendChild(el);
+    fireballs.push({ el, x: startX, y: -size, size, speed, isGif: true });
+  } else {
+    // Canvas PNG — drawn each frame, no rotation
+    fireballs.push({ x: startX, y: -size, size, speed, isGif: false });
+  }
+}
+
+function clearFireballEls() {
+  document.querySelectorAll(".fireball-gif").forEach(el => el.remove());
+}
+
+// ── draw background ──
+function drawBackground() {
+  if (USE_GIF_BACKGROUND) {
+    // GIF is behind canvas; just clear canvas each frame so it shows through
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+  const bg = images.background;
+  if (bg && bg.complete && bg.naturalWidth > 0) {
+    ctx.drawImage(bg, 0, 0, canvas.width, canvas.height);
+  } else {
+    // built-in fallback starfield
+    ctx.fillStyle = "#0a0118";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    for (let i = 0; i < 80; i++) {
+      ctx.fillRect((i * 113) % canvas.width, (i * 67) % canvas.height, 2, 2);
+    }
+  }
+}
+
+// ── draw player ──
+function drawPlayer() {
+  player.x   += (player.targetX - player.x) * 0.18;
+  player.tilt = (player.targetX - player.x) * 0.03;
+
+  if (player.invincible > 0 && Math.floor(player.invincible / 5) % 2 === 0) return;
+
+  ctx.save();
+  ctx.translate(player.x + player.width / 2, player.y + player.height / 2);
+  ctx.rotate(player.tilt * 0.02);
+
+  const ci = images.character;
+  if (ci && ci.complete && ci.naturalWidth > 0) {
+    const fi = SPRITE.frameCount > 1
+      ? Math.floor(animFrame / (60 / SPRITE.fps)) % SPRITE.frameCount
+      : 0;
+    ctx.drawImage(ci,
+      fi * SPRITE.frameWidth, 0, SPRITE.frameWidth, SPRITE.frameHeight,
+      -player.width / 2, -player.height / 2, player.width, player.height
+    );
+  } else {
+    // built-in fallback character
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(0, 58, 35, 10, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(-15, 20); ctx.lineTo(-20, 45);
+    ctx.moveTo( 15, 20); ctx.lineTo( 20, 45);
+    ctx.stroke();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath(); ctx.roundRect(-22, -25, 44, 55, 14); ctx.fill();
+    ctx.fillStyle = "#f1c27d";
+    ctx.beginPath(); ctx.arc(0, -42, 20, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#111";
+    ctx.beginPath();
+    ctx.arc(-6, -45, 2, 0, Math.PI * 2);
+    ctx.arc( 6, -45, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ── draw PNG fireballs (no rotation at all) ──
+function drawFireballs() {
+  fireballs.forEach(f => {
+    if (f.isGif) return; // GIF fireballs are DOM elements — skip canvas draw
+
+    ctx.save();
+    ctx.translate(f.x + f.size / 2, f.y + f.size / 2);
+    // ← intentionally NO ctx.rotate() — fireball never spins
+
+    const fi = images.fireball;
+    if (fi && fi.complete && fi.naturalWidth > 0) {
+      ctx.drawImage(fi, -f.size / 2, -f.size / 2, f.size, f.size);
+    } else {
+      // built-in fallback fireball
+      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, f.size);
+      glow.addColorStop(0,   "#fff7ae");
+      glow.addColorStop(0.3, "#ffb703");
+      glow.addColorStop(0.6, "#fb8500");
+      glow.addColorStop(1,   "#d62828");
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(0, 0, f.size / 2, 0, Math.PI * 2); ctx.fill();
+      // static upward trail (no rotation so trail always points up)
+      ctx.fillStyle = "rgba(255,120,0,0.4)";
+      ctx.beginPath();
+      ctx.moveTo(-f.size / 4, -f.size / 3);
+      ctx.lineTo(0,            -f.size * 0.85);
+      ctx.lineTo( f.size / 4, -f.size / 3);
+      ctx.fill();
+    }
+    ctx.restore();
+  });
+}
+
+// ── update fireballs ──
+function updateFireballs() {
+  for (let i = fireballs.length - 1; i >= 0; i--) {
+    const f = fireballs[i];
+    f.y += f.speed;
+    if (f.isGif) f.el.style.top = f.y + "px";
+
+    // collision
+    if (player.invincible <= 0) {
+      if (
+        player.x                < f.x + f.size &&
+        player.x + player.width > f.x          &&
+        player.y                < f.y + f.size &&
+        player.y + player.height > f.y
+      ) {
+        if (f.isGif) f.el.remove();
+        fireballs.splice(i, 1);
+        loseLife();
+        continue;
+      }
+    }
+
+    // off screen
+    if (f.y > canvas.height + 100) {
+      if (f.isGif) f.el.remove();
+      fireballs.splice(i, 1);
+      addScore();
+    }
+  }
+}
+
+// ── score / lives ──
+function addScore() {
+  score++;
+  document.getElementById("score").innerText = score;
+  const lv = Math.floor(1 + score * 0.05);
+  speedMultiplier = 1 + score * 0.05;
+  document.getElementById("level").innerText = lv;
+  document.getElementById("dangerBar").style.width = Math.min((lv - 1) / 9 * 100, 100) + "%";
+}
+
+function loseLife() {
+  lives--;
+  shakeFrames       = 18;
+  player.invincible = 90;
+  updateHearts();
+  if (lives <= 0) endGame();
+}
+
+function updateHearts() {
+  document.querySelectorAll(".heart").forEach((h, i) => h.classList.toggle("dead", i >= lives));
+}
+
+// ── game loop ──
+function gameLoop() {
+  if (!gameRunning) return;
+  animFrame++;
+  if (player.invincible > 0) player.invincible--;
+
+  let ox = 0, oy = 0;
+  if (shakeFrames > 0) {
+    ox = (Math.random() - 0.5) * 12 * (shakeFrames / 18);
+    oy = (Math.random() - 0.5) * 8  * (shakeFrames / 18);
+    shakeFrames--;
+  }
+
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.clearRect(-20, -20, canvas.width + 40, canvas.height + 40);
+  drawBackground();
+  updateFireballs();
+  drawFireballs();
+  drawPlayer();
+  ctx.restore();
+
+  spawnTimer++;
+  const spawnRate = Math.max(8, 38 - score * 0.35);
+  if (spawnTimer > spawnRate) {
+    createFireball();
+    if (Math.random() > 0.5) createFireball();
+    spawnTimer = 0;
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ── flow ──
+function startGame() {
+  document.getElementById("startScreen").classList.remove("show");
+  score = 0; lives = 3; spawnTimer = 0;
+  speedMultiplier = 1; animFrame = 0;
+  clearFireballEls();
+  fireballs = [];
+  document.getElementById("score").innerText        = "0";
+  document.getElementById("level").innerText        = "1";
+  document.getElementById("dangerBar").style.width  = "10%";
+  updateHearts();
+  initPlayer();
+  gameRunning = true;
+  requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+  gameRunning = false;
+  document.getElementById("finalScore").innerText = "Score: " + score;
+  document.getElementById("finalLevel").innerText = "Danger Level: " + Math.floor(speedMultiplier);
+  document.getElementById("gameOverScreen").classList.add("show");
+}
+
+function restartGame() {
+  document.getElementById("gameOverScreen").classList.remove("show");
+  startGame();
+}
+
+// ── input ──
+canvas.addEventListener("touchstart", e => { isDragging = true;  movePlayer(e.touches[0].clientX); });
+canvas.addEventListener("touchmove",  e => { if (isDragging) movePlayer(e.touches[0].clientX); });
+canvas.addEventListener("touchend",   () => { isDragging = false; });
+canvas.addEventListener("mousedown",  e => { isDragging = true;  movePlayer(e.clientX); });
+canvas.addEventListener("mousemove",  e => { if (isDragging) movePlayer(e.clientX); });
+window.addEventListener("mouseup",    () => { isDragging = false; });
+window.addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft")  movePlayer(player.x + player.width / 2 - 30);
+  if (e.key === "ArrowRight") movePlayer(player.x + player.width / 2 + 30);
+});
+window.addEventListener("resize", () => {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+  player.y      = canvas.height - 170;
+});
+
+// ── boot ──
+loadAssets(() => {
+  document.getElementById("startScreen").classList.add("show");
+});
+</script>
+</body>
+</html>
